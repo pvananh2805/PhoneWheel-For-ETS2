@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var rotationVectorSensor: Sensor? = null
     private var prevQuaternion = FloatArray(4)
     private var hasPrevQuaternion = false
+    private var sensorTypeUsed = 0
+    private var lastGyroTimestamp = 0L
 
     // Preferences to store IP and Port
     private lateinit var sharedPreferences: SharedPreferences
@@ -91,14 +93,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        sensorTypeUsed = Sensor.TYPE_GAME_ROTATION_VECTOR
+        
         if (rotationVectorSensor == null) {
             rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            sensorTypeUsed = Sensor.TYPE_ROTATION_VECTOR
+        }
+        
+        if (rotationVectorSensor == null) {
+            rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            sensorTypeUsed = Sensor.TYPE_GYROSCOPE
         }
 
         if (rotationVectorSensor == null) {
             android.widget.Toast.makeText(
                 this,
-                "Thiết bị của bạn không hỗ trợ cảm biến con quay hồi chuyển (Rotation Vector) để lái xe!",
+                "Thiết bị của bạn không hỗ trợ cảm biến con quay hồi chuyển (Gyroscope)!",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
@@ -414,6 +424,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun calibrate() {
         isCalibrated = false
         hasPrevQuaternion = false
+        lastGyroTimestamp = 0L
     }
 
     private fun connect() {
@@ -470,74 +481,114 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR || event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
-            val q_curr = event.values.clone()
-            
-            // Reconstruct w component if necessary
-            val w_curr = if (q_curr.size >= 4) q_curr[3] else {
-                val sumSq = q_curr[0] * q_curr[0] + q_curr[1] * q_curr[1] + q_curr[2] * q_curr[2]
-                if (sumSq >= 1.0f) 0.0f else Math.sqrt(1.0 - sumSq).toFloat()
-            }
-            val x_curr = q_curr[0]
-            val y_curr = q_curr[1]
-            val z_curr = q_curr[2]
-
-            if (!isCalibrated || !hasPrevQuaternion) {
-                prevQuaternion[0] = x_curr
-                prevQuaternion[1] = y_curr
-                prevQuaternion[2] = z_curr
-                prevQuaternion[3] = w_curr
-                hasPrevQuaternion = true
-                isCalibrated = true
-                cumulativeAngle = 0f
-                lastSentAngle = 0f
-                angleDisplayState.floatValue = 0f
-                return
-            }
-
-            val x_prev = prevQuaternion[0]
-            val y_prev = prevQuaternion[1]
-            val z_prev = prevQuaternion[2]
-            val w_prev = prevQuaternion[3]
-
-            // Relative rotation: q_rel = q_prev* * q_curr
-            val w_rel = w_prev * w_curr + x_prev * x_curr + y_prev * y_curr + z_prev * z_curr
-            val z_rel = w_prev * z_curr - x_prev * y_curr + y_prev * x_curr - z_prev * w_curr
-
-            // Local Z-axis rotation angle (twist) of the delta step
-            val angleRad = 2.0 * Math.atan2(z_rel.toDouble(), w_rel.toDouble())
-            var deltaDeg = Math.toDegrees(angleRad).toFloat()
-
-            // Normalize delta to [-180, 180]
-            if (deltaDeg > 180f) {
-                deltaDeg -= 360f
-            } else if (deltaDeg < -180f) {
-                deltaDeg += 360f
-            }
-
-            val newAngle = cumulativeAngle + deltaDeg
-            if (newAngle >= 900f) {
-                if (cumulativeAngle < 900f) {
-                    triggerVibration()
-                }
-                cumulativeAngle = 900f
-            } else if (newAngle <= -900f) {
-                if (cumulativeAngle > -900f) {
-                    triggerVibration()
-                }
-                cumulativeAngle = -900f
+        if (event.sensor.type == sensorTypeUsed) {
+            if (sensorTypeUsed == Sensor.TYPE_GYROSCOPE) {
+                processRawGyroscope(event)
             } else {
-                cumulativeAngle = newAngle
+                processRotationVector(event)
             }
+        }
+    }
 
-            angleDisplayState.floatValue = cumulativeAngle
+    private fun processRotationVector(event: SensorEvent) {
+        val q_curr = event.values.clone()
+        
+        // Reconstruct w component if necessary
+        val w_curr = if (q_curr.size >= 4) q_curr[3] else {
+            val sumSq = q_curr[0] * q_curr[0] + q_curr[1] * q_curr[1] + q_curr[2] * q_curr[2]
+            if (sumSq >= 1.0f) 0.0f else Math.sqrt(1.0 - sumSq).toFloat()
+        }
+        val x_curr = q_curr[0]
+        val y_curr = q_curr[1]
+        val z_curr = q_curr[2]
 
-            // Save current as previous
+        if (!isCalibrated || !hasPrevQuaternion) {
             prevQuaternion[0] = x_curr
             prevQuaternion[1] = y_curr
             prevQuaternion[2] = z_curr
             prevQuaternion[3] = w_curr
+            hasPrevQuaternion = true
+            isCalibrated = true
+            cumulativeAngle = 0f
+            lastSentAngle = 0f
+            angleDisplayState.floatValue = 0f
+            return
         }
+
+        val x_prev = prevQuaternion[0]
+        val y_prev = prevQuaternion[1]
+        val z_prev = prevQuaternion[2]
+        val w_prev = prevQuaternion[3]
+
+        // Relative rotation: q_rel = q_prev* * q_curr
+        val w_rel = w_prev * w_curr + x_prev * x_curr + y_prev * y_curr + z_prev * z_curr
+        val z_rel = w_prev * z_curr - x_prev * y_curr + y_prev * x_curr - z_prev * w_curr
+
+        // Local Z-axis rotation angle (twist) of the delta step
+        val angleRad = 2.0 * Math.atan2(z_rel.toDouble(), w_rel.toDouble())
+        var deltaDeg = Math.toDegrees(angleRad).toFloat()
+
+        // Normalize delta to [-180, 180]
+        if (deltaDeg > 180f) {
+            deltaDeg -= 360f
+        } else if (deltaDeg < -180f) {
+            deltaDeg += 360f
+        }
+
+        updateAngle(deltaDeg)
+
+        // Save current as previous
+        prevQuaternion[0] = x_curr
+        prevQuaternion[1] = y_curr
+        prevQuaternion[2] = z_curr
+        prevQuaternion[3] = w_curr
+    }
+
+    private fun processRawGyroscope(event: SensorEvent) {
+        if (lastGyroTimestamp == 0L) {
+            lastGyroTimestamp = event.timestamp
+            isCalibrated = true
+            cumulativeAngle = 0f
+            lastSentAngle = 0f
+            angleDisplayState.floatValue = 0f
+            return
+        }
+
+        val dt = (event.timestamp - lastGyroTimestamp) * 1.0e-9f
+        lastGyroTimestamp = event.timestamp
+
+        // values[2] is local Z-axis rotation rate in rad/s
+        val zRate = event.values[2]
+        val deltaDeg = Math.toDegrees((zRate * dt).toDouble()).toFloat()
+
+        if (!isCalibrated) {
+            isCalibrated = true
+            cumulativeAngle = 0f
+            lastSentAngle = 0f
+            angleDisplayState.floatValue = 0f
+            return
+        }
+
+        updateAngle(deltaDeg)
+    }
+
+    private fun updateAngle(deltaDeg: Float) {
+        val newAngle = cumulativeAngle + deltaDeg
+        if (newAngle >= 900f) {
+            if (cumulativeAngle < 900f) {
+                triggerVibration()
+            }
+            cumulativeAngle = 900f
+        } else if (newAngle <= -900f) {
+            if (cumulativeAngle > -900f) {
+                triggerVibration()
+            }
+            cumulativeAngle = -900f
+        } else {
+            cumulativeAngle = newAngle
+        }
+
+        angleDisplayState.floatValue = cumulativeAngle
     }
 
     private fun triggerVibration() {
