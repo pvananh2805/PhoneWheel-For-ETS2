@@ -15,7 +15,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -82,6 +85,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+        if (rotationVectorSensor == null) {
+            android.widget.Toast.makeText(
+                this,
+                "Cảm biến Rotation Vector (Vô lăng) không khả dụng trên điện thoại này!",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
 
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
@@ -192,36 +203,45 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black)
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    var localGas = false
-                                    var localBrake = false
-                                    val width = size.width
-
-                                    event.changes.forEach { change ->
-                                        if (change.pressed) {
-                                            val x = change.position.x
-                                            if (x < width / 2) {
-                                                localBrake = true
-                                            } else {
-                                                localGas = true
-                                            }
-                                        }
-                                    }
-                                    gasPressed = localGas
-                                    brakePressed = localBrake
-                                }
-                            }
-                        }
                 ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // Left half: Brake (S)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .weight(1f)
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown()
+                                        brakePressed = true
+                                        waitForUpOrCancellation()
+                                        brakePressed = false
+                                    }
+                                }
+                        )
+
+                        // Right half: Gas (W)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .weight(1f)
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown()
+                                        gasPressed = true
+                                        waitForUpOrCancellation()
+                                        gasPressed = false
+                                    }
+                                }
+                        )
+                    }
+
                     // Invisible double tap area at the top center to go back, in case back button isn't available
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .fillMaxWidth(0.3f)
-                            .height(60.dp)
+                            .fillMaxWidth(0.4f)
+                            .height(80.dp)
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onDoubleTap = {
