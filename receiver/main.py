@@ -106,7 +106,21 @@ class TelemetryReceiver(QObject):
         
         # Accumulators
         self.cumulative_angle = 0.0
-        self.mouse_accumulator_x = 0.0
+        
+        # Get screen dimensions for absolute mouse mapping
+        app = QApplication.instance()
+        if app:
+            screen = app.primaryScreen()
+            if screen:
+                geom = screen.geometry()
+                self.screen_width = geom.width()
+                self.screen_height = geom.height()
+            else:
+                self.screen_width = 1920
+                self.screen_height = 1080
+        else:
+            self.screen_width = 1920
+            self.screen_height = 1080
         
         # Configurable parameters (thread-safe reads)
         self.sensitivity = 15.0
@@ -155,22 +169,32 @@ class TelemetryReceiver(QObject):
 
                 # Parse packet
                 payload = json.loads(data.decode("utf-8"))
-                steer_delta = payload.get("steer", 0.0)
+                steer = payload.get("steer", 0.0)
                 gas = payload.get("gas", False)
                 brake = payload.get("brake", False)
 
                 # Track cumulative steering for visualizer
-                self.cumulative_angle += steer_delta
+                self.cumulative_angle = steer
 
-                # Process steering
-                if abs(steer_delta) >= self.deadzone:
-                    dx_float = steer_delta * self.sensitivity
-                    self.mouse_accumulator_x += dx_float
-                    
-                    dx_to_move = int(self.mouse_accumulator_x)
-                    if dx_to_move != 0:
-                        move_mouse(dx_to_move, 0)
-                        self.mouse_accumulator_x -= dx_to_move
+                # Process steering using absolute mouse mapping
+                # Apply deadzone
+                if abs(steer) < self.deadzone:
+                    steer_val = 0.0
+                else:
+                    steer_val = steer
+
+                # Apply sensitivity scaling (15 is default, meaning 1.0x)
+                scaled_steer = steer_val * (self.sensitivity / 15.0)
+
+                # Map -900 to 900 to 0 to screen_width
+                mouseX = int((scaled_steer + 900.0) * self.screen_width / 1800.0)
+                if mouseX < 0:
+                    mouseX = 0
+                if mouseX > self.screen_width:
+                    mouseX = self.screen_width
+
+                # Set cursor position on Windows screen
+                ctypes.windll.user32.SetCursorPos(mouseX, int(self.screen_height / 2))
 
                 # Process keyboard inputs
                 if gas != self.gas_state:
