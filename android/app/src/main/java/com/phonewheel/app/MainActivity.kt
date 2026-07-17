@@ -15,6 +15,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
@@ -153,187 +155,202 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
             if (!isConnected) {
                 // Settings & Calibration Screen
-                Column(
+                // Split Layout for Landscape Screens to prevent vertical clipping
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF1E1E1E))
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .background(Color(0xFF19191A))
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text(
-                        text = "PhoneWheel Configuration",
-                        fontSize = 24.sp,
-                        color = Color.White,
-                        modifier = Modifier.padding(bottom = 24.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = ipInput,
-                        onValueChange = { ipInput = it },
-                        label = { Text("Receiver IP Address") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = Color.Gray,
-                            focusedLabelColor = MaterialTheme.colorScheme.primary,
-                            unfocusedLabelColor = Color.Gray
-                        ),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = portInput,
-                        onValueChange = { portInput = it },
-                        label = { Text("UDP Port") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = Color.Gray,
-                            focusedLabelColor = MaterialTheme.colorScheme.primary,
-                            unfocusedLabelColor = Color.Gray
-                        ),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)
-                    )
-
-                    Card(
+                    // Left Column: Configuration Settings
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color(0x0AFFFFFF)
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "PhoneWheel Config",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
+
+                        OutlinedTextField(
+                            value = ipInput,
+                            onValueChange = { ipInput = it },
+                            label = { Text("Receiver IP Address") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                                unfocusedLabelColor = Color.Gray
+                            ),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = portInput,
+                            onValueChange = { portInput = it },
+                            label = { Text("UDP Port") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                                unfocusedLabelColor = Color.Gray
+                            ),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Text(
+                            text = String.format(Locale.US, "Current Angle: %.1f°", angleDisplay),
+                            fontSize = 14.sp,
+                            color = Color.LightGray
+                        )
+                    }
+
+                    // Right Column: Sensor Settings & Control Buttons
+                    Column(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Sensor Settings",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(bottom = 12.dp)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color(0x0EFFFFFF)
                             )
-                            
-                            // Sensor Mode selection
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Sensor Type", color = Color.LightGray)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("Gyroscope", "Accelerometer").forEach { mode ->
-                                        val isSelected = sensorMode == mode
-                                        Button(
-                                            onClick = {
-                                                sensorMode = mode
-                                                sharedPreferences.edit().putString("sensor_mode", mode).apply()
-                                                calibrate()
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1EFFFFFF)
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Text(mode, fontSize = 12.sp, color = if (isSelected) Color.White else Color.LightGray)
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            Spacer(modifier = Modifier.height(12.dp))
-                            
-                            // Axis selection depending on type
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Steering Axis", color = Color.LightGray)
-                                if (sensorMode == "Gyroscope") {
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Sensor Settings",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                
+                                // Sensor Mode selection
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Sensor Type", fontSize = 12.sp, color = Color.LightGray)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("X", "Y", "Z").forEach { axis ->
-                                            val isSelected = gyroAxis == axis
+                                        listOf("Gyroscope", "Accelerometer").forEach { mode ->
+                                            val isSelected = sensorMode == mode
                                             Button(
                                                 onClick = {
-                                                    gyroAxis = axis
-                                                    sharedPreferences.edit().putString("gyro_axis", axis).apply()
+                                                    sensorMode = mode
+                                                    sharedPreferences.edit().putString("sensor_mode", mode).apply()
                                                     calibrate()
                                                 },
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1EFFFFFF)
+                                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1AFFFFFF)
                                                 ),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                modifier = Modifier.height(32.dp)
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp)
                                             ) {
-                                                Text(axis, fontSize = 12.sp, color = if (isSelected) Color.White else Color.LightGray)
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        val options = mapOf("X-Y" to "Landscape", "Y-X" to "Portrait")
-                                        options.forEach { (axis, label) ->
-                                            val isSelected = accelAxis == axis
-                                            Button(
-                                                onClick = {
-                                                    accelAxis = axis
-                                                    sharedPreferences.edit().putString("accel_axis", axis).apply()
-                                                    calibrate()
-                                                },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1EFFFFFF)
-                                                ),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                modifier = Modifier.height(32.dp)
-                                            ) {
-                                                Text(label, fontSize = 12.sp, color = if (isSelected) Color.White else Color.LightGray)
+                                                Text(mode, fontSize = 10.sp, color = if (isSelected) Color.White else Color.LightGray)
                                             }
                                         }
                                     }
                                 }
+                                
+                                Spacer(modifier = Modifier.height(8.dp))
+                                
+                                // Axis selection depending on type
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Steering Axis", fontSize = 12.sp, color = Color.LightGray)
+                                    if (sensorMode == "Gyroscope") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            listOf("X", "Y", "Z").forEach { axis ->
+                                                val isSelected = gyroAxis == axis
+                                                Button(
+                                                    onClick = {
+                                                        gyroAxis = axis
+                                                        sharedPreferences.edit().putString("gyro_axis", axis).apply()
+                                                        calibrate()
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1AFFFFFF)
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text(axis, fontSize = 10.sp, color = if (isSelected) Color.White else Color.LightGray)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            val options = mapOf("X-Y" to "Landscape", "Y-X" to "Portrait")
+                                            options.forEach { (axis, label) ->
+                                                val isSelected = accelAxis == axis
+                                                Button(
+                                                    onClick = {
+                                                        accelAxis = axis
+                                                        sharedPreferences.edit().putString("accel_axis", axis).apply()
+                                                        calibrate()
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1AFFFFFF)
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text(label, fontSize = 10.sp, color = if (isSelected) Color.White else Color.LightGray)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom Actions Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Button(
+                                onClick = { calibrate() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Calibrate")
+                            }
+
+                            Button(
+                                onClick = {
+                                    targetIp = ipInput.trim()
+                                    targetPort = portInput.toIntOrNull() ?: 5005
+                                    sharedPreferences.edit()
+                                        .putString("ip", targetIp)
+                                        .putInt("port", targetPort)
+                                        .apply()
+                                    connect()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Start Driving")
                             }
                         }
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Button(
-                            onClick = { calibrate() },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Calibrate")
-                        }
-
-                        Button(
-                            onClick = {
-                                targetIp = ipInput.trim()
-                                targetPort = portInput.toIntOrNull() ?: 5005
-                                sharedPreferences.edit()
-                                    .putString("ip", targetIp)
-                                    .putInt("port", targetPort)
-                                    .apply()
-                                connect()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Start Driving")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(
-                        text = String.format(Locale.US, "Current Angle: %.1f°", angleDisplay),
-                        fontSize = 18.sp,
-                        color = Color.LightGray
-                    )
                 }
             } else {
                 var isGasPressedUI by remember { mutableStateOf(false) }
