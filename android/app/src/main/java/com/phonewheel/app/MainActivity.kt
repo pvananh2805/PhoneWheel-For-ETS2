@@ -15,6 +15,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,6 +45,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private lateinit var sensorManager: SensorManager
     private var rotationVectorSensor: Sensor? = null
+    private var accelerometerSensor: Sensor? = null
+    private var useAccelerometer = false
+    private var lastRotationVectorTime = 0L
+    private var accelCalibAngle = 0.0f
 
     // Preferences to store IP and Port
     private lateinit var sharedPreferences: SharedPreferences
@@ -85,11 +93,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         if (rotationVectorSensor == null) {
             android.widget.Toast.makeText(
                 this,
-                "Cảm biến Rotation Vector (Vô lăng) không khả dụng trên điện thoại này!",
+                "Cảm biến Rotation Vector không khả dụng. Sử dụng cảm biến gia tốc làm dự phòng!",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
@@ -198,58 +207,246 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     )
                 }
             } else {
-                // Connected screen: Completely black
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black)
-                ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        // Left half: Brake (S)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .weight(1f)
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        awaitFirstDown()
-                                        brakePressed = true
-                                        waitForUpOrCancellation()
-                                        brakePressed = false
-                                    }
-                                }
-                        )
+                var isBlackoutMode by remember { mutableStateOf(false) }
+                var isGasPressedUI by remember { mutableStateOf(false) }
+                var isBrakePressedUI by remember { mutableStateOf(false) }
 
-                        // Right half: Gas (W)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .weight(1f)
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        awaitFirstDown()
-                                        gasPressed = true
-                                        waitForUpOrCancellation()
-                                        gasPressed = false
-                                    }
-                                }
-                        )
-                    }
-
-                    // Invisible double tap area at the top center to go back, in case back button isn't available
+                if (isBlackoutMode) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth(0.4f)
-                            .height(80.dp)
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onDoubleTap = {
-                                        disconnect()
+                            .fillMaxSize()
+                            .background(Color.Black)
+                    ) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            // Left half: Brake (S)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(1f)
+                                    .pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            awaitFirstDown()
+                                            brakePressed = true
+                                            waitForUpOrCancellation()
+                                            brakePressed = false
+                                        }
                                     }
+                            )
+
+                            // Right half: Gas (W)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(1f)
+                                    .pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            awaitFirstDown()
+                                            gasPressed = true
+                                            waitForUpOrCancellation()
+                                            gasPressed = false
+                                        }
+                                    }
+                            )
+                        }
+
+                        // Exit blackout button at top center
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(8.dp)
+                                .background(Color.White.copy(alpha = 0.05f), shape = MaterialTheme.shapes.small)
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = { isBlackoutMode = false }
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("Show Dashboard", color = Color.Gray.copy(alpha = 0.4f), fontSize = 10.sp)
+                        }
+                    }
+                } else {
+                    // Beautiful Dashboard UI
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0F0F10))
+                    ) {
+                        // Background visuals/Layout
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            // Left Pedal Area (Brake)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(1f)
+                                    .padding(24.dp)
+                                    .background(
+                                        color = if (isBrakePressedUI) Color(0x33FF5252) else Color(0x0AFFFFFF),
+                                        shape = MaterialTheme.shapes.medium
+                                    )
+                                    .pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            awaitFirstDown()
+                                            brakePressed = true
+                                            isBrakePressedUI = true
+                                            waitForUpOrCancellation()
+                                            brakePressed = false
+                                            isBrakePressedUI = false
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "BRAKE",
+                                        fontSize = 24.sp,
+                                        color = if (isBrakePressedUI) Color(0xFFFF5252) else Color.Gray,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "[ S ]",
+                                        fontSize = 14.sp,
+                                        color = if (isBrakePressedUI) Color(0xFFFF8A80) else Color.DarkGray
+                                    )
+                                }
+                            }
+
+                            // Center Spacer for Steering Wheel
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(1.2f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(150.dp)
+                                            .graphicsLayer(rotationZ = angleDisplay)
+                                    ) {
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            val center = this.center
+                                            val radius = size.minDimension / 2.0f - 10.dp.toPx()
+                                            
+                                            // Rim
+                                            drawCircle(
+                                                color = Color(0xFF1E88E5),
+                                                radius = radius,
+                                                center = center,
+                                                style = Stroke(6.dp.toPx())
+                                            )
+                                            // Hub
+                                            drawCircle(
+                                                color = Color.White,
+                                                radius = radius * 0.22f,
+                                                center = center
+                                            )
+                                            // Horizontal line
+                                            drawLine(
+                                                color = Color.White,
+                                                start = Offset(center.x - radius, center.y),
+                                                end = Offset(center.x + radius, center.y),
+                                                strokeWidth = 6.dp.toPx()
+                                            )
+                                            // Vertical line (downward)
+                                            drawLine(
+                                                color = Color.White,
+                                                start = Offset(center.x, center.y),
+                                                end = Offset(center.x, center.y + radius),
+                                                strokeWidth = 6.dp.toPx()
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f°", angleDisplay),
+                                        fontSize = 20.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+
+                            // Right Pedal Area (Gas)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(1f)
+                                    .padding(24.dp)
+                                    .background(
+                                        color = if (isGasPressedUI) Color(0x3369F0AE) else Color(0x0AFFFFFF),
+                                        shape = MaterialTheme.shapes.medium
+                                    )
+                                    .pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            awaitFirstDown()
+                                            gasPressed = true
+                                            isGasPressedUI = true
+                                            waitForUpOrCancellation()
+                                            gasPressed = false
+                                            isGasPressedUI = false
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "GAS",
+                                        fontSize = 24.sp,
+                                        color = if (isGasPressedUI) Color(0xFF69F0AE) else Color.Gray,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "[ W ]",
+                                        fontSize = 14.sp,
+                                        color = if (isGasPressedUI) Color(0xFFB9F6CA) else Color.DarkGray
+                                    )
+                                }
+                            }
+                        }
+
+                        // Top Controls Overlay
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "🟢 Connected",
+                                color = Color(0xFF69F0AE),
+                                fontSize = 14.sp
+                            )
+
+                            // Blackout toggle
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Blackout Screen",
+                                    color = Color.Gray,
+                                    fontSize = 12.sp
+                                )
+                                Switch(
+                                    checked = isBlackoutMode,
+                                    onCheckedChange = { isBlackoutMode = it }
                                 )
                             }
-                    )
+
+                            Button(
+                                onClick = { disconnect() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFFF5252)
+                                )
+                            ) {
+                                Text("Disconnect", color = Color.White)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -258,6 +455,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         rotationVectorSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
+        }
+        accelerometerSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
         }
     }
@@ -335,74 +535,114 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
-            val q = event.values.clone()
+            lastRotationVectorTime = System.currentTimeMillis()
+            useAccelerometer = false
+            processRotationVector(event)
+        } else if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            // Switch to accelerometer if no rotation vector event has been received in the last 1 second
+            if (System.currentTimeMillis() - lastRotationVectorTime > 1000) {
+                useAccelerometer = true
+            }
+            if (useAccelerometer) {
+                processAccelerometer(event)
+            }
+        }
+    }
+
+    private fun processRotationVector(event: SensorEvent) {
+        val q = event.values.clone()
+        
+        // Reconstruct w component if necessary
+        val qW = if (q.size >= 4) q[3] else {
+            val sumSq = q[0] * q[0] + q[1] * q[1] + q[2] * q[2]
+            if (sumSq >= 1.0f) 0.0f else Math.sqrt(1.0 - sumSq).toFloat()
+        }
+        val qX = q[0]
+        val qY = q[1]
+        val qZ = q[2]
+
+        // Perform Calibration if requested
+        if (!isCalibrated) {
+            // Conjugate of current quaternion becomes qCalibInv
+            qCalibInvW = qW
+            qCalibInvX = -qX
+            qCalibInvY = -qY
+            qCalibInvZ = -qZ
+            isCalibrated = true
             
-            // Reconstruct w component if necessary
-            val qW = if (q.size >= 4) q[3] else {
-                val sumSq = q[0] * q[0] + q[1] * q[1] + q[2] * q[2]
-                if (sumSq >= 1.0f) 0.0f else Math.sqrt(1.0 - sumSq).toFloat()
+            thetaPrev = 0f
+            cumulativeAngle = 0f
+            lastSentAngle = 0f
+            return
+        }
+
+        // Relative quaternion: q_rel = qCalibInv * q_t
+        val rW = qCalibInvW * qW - qCalibInvX * qX - qCalibInvY * qY - qCalibInvZ * qZ
+        val rX = qCalibInvW * qX + qCalibInvX * qW + qCalibInvY * qZ - qCalibInvZ * qY
+        val rY = qCalibInvW * qY - qCalibInvX * qZ + qCalibInvY * qW + qCalibInvZ * qX
+        val rZ = qCalibInvW * qZ + qCalibInvX * qY - qCalibInvY * qX + qCalibInvZ * qW
+
+        // Swing-twist decomposition around Z-axis
+        val magnitude = Math.sqrt((rW * rW + rZ * rZ).toDouble()).toFloat()
+        if (magnitude >= 0.001f) {
+            val tw = rW / magnitude
+            val tz = rZ / magnitude
+            
+            val angleRad = 2.0f * Math.atan2(tz.toDouble(), tw.toDouble()).toFloat()
+            var angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat()
+
+            // Unwrap angle to support infinite rotation (> 180 degrees)
+            var delta = angleDeg - thetaPrev
+            if (delta > 180f) {
+                delta -= 360f
+            } else if (delta < -180f) {
+                delta += 360f
             }
-            val qX = q[0]
-            val qY = q[1]
-            val qZ = q[2]
+            
+            thetaPrev = angleDeg
+            cumulativeAngle += delta
+            
+            angleDisplayState.floatValue = cumulativeAngle
+            checkHapticFeedback()
+        }
+    }
 
-            // Perform Calibration if requested
-            if (!isCalibrated) {
-                // Conjugate of current quaternion becomes qCalibInv
-                qCalibInvW = qW
-                qCalibInvX = -qX
-                qCalibInvY = -qY
-                qCalibInvZ = -qZ
-                isCalibrated = true
-                
-                thetaPrev = 0f
-                cumulativeAngle = 0f
-                lastSentAngle = 0f
-                return
+    private fun processAccelerometer(event: SensorEvent) {
+        val ax = event.values[0]
+        val ay = event.values[1]
+        
+        // Compute angle: atan2(ax, ay)
+        val angleRad = Math.atan2(ax.toDouble(), ay.toDouble())
+        var angleDeg = Math.toDegrees(angleRad).toFloat()
+        
+        if (!isCalibrated) {
+            accelCalibAngle = angleDeg
+            isCalibrated = true
+            cumulativeAngle = 0f
+            lastSentAngle = 0f
+            return
+        }
+        
+        // Relative angle
+        var relativeAngle = angleDeg - accelCalibAngle
+        // Normalize to -180 to 180
+        if (relativeAngle > 180f) relativeAngle -= 360f
+        if (relativeAngle < -180f) relativeAngle += 360f
+        
+        cumulativeAngle = relativeAngle
+        angleDisplayState.floatValue = cumulativeAngle
+        checkHapticFeedback()
+    }
+
+    private fun checkHapticFeedback() {
+        val absAngle = Math.abs(cumulativeAngle)
+        if (absAngle >= 90.0f) {
+            if (!hasVibratedAtBoundary) {
+                triggerVibration()
+                hasVibratedAtBoundary = true
             }
-
-            // Relative quaternion: q_rel = qCalibInv * q_t
-            val rW = qCalibInvW * qW - qCalibInvX * qX - qCalibInvY * qY - qCalibInvZ * qZ
-            val rX = qCalibInvW * qX + qCalibInvX * qW + qCalibInvY * qZ - qCalibInvZ * qY
-            val rY = qCalibInvW * qY - qCalibInvX * qZ + qCalibInvY * qW + qCalibInvZ * qX
-            val rZ = qCalibInvW * qZ + qCalibInvX * qY - qCalibInvY * qX + qCalibInvZ * qW
-
-            // Swing-twist decomposition around local Z-axis (screen normal)
-            // Twist part: q_twist = (rW, 0, 0, rZ) / sqrt(rW^2 + rZ^2)
-            val magnitude = Math.sqrt((rW * rW + rZ * rZ).toDouble()).toFloat()
-            if (magnitude >= 0.001f) {
-                val tw = rW / magnitude
-                val tz = rZ / magnitude
-                
-                // Angle of Z-twist is 2 * atan2(tz, tw)
-                val angleRad = 2.0f * Math.atan2(tz.toDouble(), tw.toDouble()).toFloat()
-                var angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat()
-
-                // Unwrap angle to support infinite rotation (> 180 degrees)
-                var delta = angleDeg - thetaPrev
-                if (delta > 180f) {
-                    delta -= 360f
-                } else if (delta < -180f) {
-                    delta += 360f
-                }
-                
-                thetaPrev = angleDeg
-                cumulativeAngle += delta
-                
-                angleDisplayState.floatValue = cumulativeAngle
-
-                // Haptic feedback at boundary limits (e.g. wrist limit approx 90 degrees)
-                val absAngle = Math.abs(cumulativeAngle)
-                if (absAngle >= 90.0f) {
-                    if (!hasVibratedAtBoundary) {
-                        triggerVibration()
-                        hasVibratedAtBoundary = true
-                    }
-                } else if (absAngle < 85.0f) {
-                    // Reset vibration check with 5 degrees hysteresis
-                    hasVibratedAtBoundary = false
-                }
-            }
+        } else if (absAngle < 85.0f) {
+            hasVibratedAtBoundary = false
         }
     }
 
