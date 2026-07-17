@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
@@ -45,10 +46,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private lateinit var sensorManager: SensorManager
     private var rotationVectorSensor: Sensor? = null
+    private var accelerometerSensor: Sensor? = null
     private var prevQuaternion = FloatArray(4)
     private var hasPrevQuaternion = false
     private var sensorTypeUsed = 0
     private var lastGyroTimestamp = 0L
+    private var sensorModeState = mutableStateOf("Gyroscope")
+    private var gyroAxisState = mutableStateOf("Z")
+    private var accelAxisState = mutableStateOf("X-Y")
 
     // Preferences to store IP and Port
     private lateinit var sharedPreferences: SharedPreferences
@@ -60,6 +65,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var qCalibInvZ = 0.0f
     private var isCalibrated = false
 
+    private var accelCalibAngle = 0.0f
     private var thetaPrev = 0.0f
     private var cumulativeAngle = 0.0f
     private var lastSentAngle = 0.0f
@@ -90,6 +96,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sharedPreferences = getSharedPreferences("PhoneWheelPrefs", Context.MODE_PRIVATE)
         targetIp = sharedPreferences.getString("ip", "192.168.1.100") ?: "192.168.1.100"
         targetPort = sharedPreferences.getInt("port", 5005)
+        
+        sensorModeState.value = sharedPreferences.getString("sensor_mode", "Gyroscope") ?: "Gyroscope"
+        gyroAxisState.value = sharedPreferences.getString("gyro_axis", "Z") ?: "Z"
+        accelAxisState.value = sharedPreferences.getString("accel_axis", "X-Y") ?: "X-Y"
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
@@ -105,10 +115,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             sensorTypeUsed = Sensor.TYPE_GYROSCOPE
         }
 
+        accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
         if (rotationVectorSensor == null) {
+            sensorModeState.value = "Accelerometer"
+            sharedPreferences.edit().putString("sensor_mode", "Accelerometer").apply()
+            
             android.widget.Toast.makeText(
                 this,
-                "Thiết bị của bạn không hỗ trợ cảm biến con quay hồi chuyển (Gyroscope)!",
+                "Không hỗ trợ con quay hồi chuyển. Đã tự động chuyển sang cảm biến Gia tốc!",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
@@ -126,6 +141,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             var portInput by remember { mutableStateOf(targetPort.toString()) }
             val isConnected by connectionState
             val angleDisplay by angleDisplayState
+            
+            var sensorMode by remember { sensorModeState }
+            var gyroAxis by remember { gyroAxisState }
+            var accelAxis by remember { accelAxisState }
 
             // Back button handling: Disconnects if currently connected
             BackHandler(enabled = isConnected) {
@@ -181,6 +200,106 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)
                     )
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = Color(0x0AFFFFFF)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Sensor Settings",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(bottom = 12.dp)
+                            )
+                            
+                            // Sensor Mode selection
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Sensor Type", color = Color.LightGray)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("Gyroscope", "Accelerometer").forEach { mode ->
+                                        val isSelected = sensorMode == mode
+                                        Button(
+                                            onClick = {
+                                                sensorMode = mode
+                                                sharedPreferences.edit().putString("sensor_mode", mode).apply()
+                                                calibrate()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1EFFFFFF)
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text(mode, fontSize = 12.sp, color = if (isSelected) Color.White else Color.LightGray)
+                                        }
+                                    }
+                                }
+                            }
+                            
+                            Spacer(modifier = Modifier.height(12.dp))
+                            
+                            // Axis selection depending on type
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Steering Axis", color = Color.LightGray)
+                                if (sensorMode == "Gyroscope") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("X", "Y", "Z").forEach { axis ->
+                                            val isSelected = gyroAxis == axis
+                                            Button(
+                                                onClick = {
+                                                    gyroAxis = axis
+                                                    sharedPreferences.edit().putString("gyro_axis", axis).apply()
+                                                    calibrate()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1EFFFFFF)
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Text(axis, fontSize = 12.sp, color = if (isSelected) Color.White else Color.LightGray)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val options = mapOf("X-Y" to "Landscape", "Y-X" to "Portrait")
+                                        options.forEach { (axis, label) ->
+                                            val isSelected = accelAxis == axis
+                                            Button(
+                                                onClick = {
+                                                    accelAxis = axis
+                                                    sharedPreferences.edit().putString("accel_axis", axis).apply()
+                                                    calibrate()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color(0x1EFFFFFF)
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Text(label, fontSize = 12.sp, color = if (isSelected) Color.White else Color.LightGray)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -408,6 +527,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         rotationVectorSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
         }
+        accelerometerSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
+        }
     }
 
     override fun onPause() {
@@ -481,11 +603,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (event.sensor.type == sensorTypeUsed) {
-            if (sensorTypeUsed == Sensor.TYPE_GYROSCOPE) {
-                processRawGyroscope(event)
-            } else {
-                processRotationVector(event)
+        if (sensorModeState.value == "Gyroscope") {
+            if (event.sensor.type == sensorTypeUsed) {
+                if (sensorTypeUsed == Sensor.TYPE_GYROSCOPE) {
+                    processRawGyroscope(event)
+                } else {
+                    processRotationVector(event)
+                }
+            }
+        } else if (sensorModeState.value == "Accelerometer") {
+            if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                processAccelerometer(event)
             }
         }
     }
@@ -522,10 +650,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         // Relative rotation: q_rel = q_prev* * q_curr
         val w_rel = w_prev * w_curr + x_prev * x_curr + y_prev * y_curr + z_prev * z_curr
+        val x_rel = w_prev * x_curr - x_prev * w_curr - y_prev * z_curr + z_prev * y_curr
+        val y_rel = w_prev * y_curr + x_prev * z_curr - y_prev * w_curr - z_prev * x_curr
         val z_rel = w_prev * z_curr - x_prev * y_curr + y_prev * x_curr - z_prev * w_curr
 
-        // Local Z-axis rotation angle (twist) of the delta step
-        val angleRad = 2.0 * Math.atan2(z_rel.toDouble(), w_rel.toDouble())
+        // Local rotation angle (twist) around selected axis of the delta step
+        val tw = w_rel
+        val tz = when (gyroAxisState.value) {
+            "X" -> x_rel
+            "Y" -> y_rel
+            else -> z_rel // Z-axis (default)
+        }
+        
+        val angleRad = 2.0 * Math.atan2(tz.toDouble(), tw.toDouble())
         var deltaDeg = Math.toDegrees(angleRad).toFloat()
 
         // Normalize delta to [-180, 180]
@@ -557,9 +694,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val dt = (event.timestamp - lastGyroTimestamp) * 1.0e-9f
         lastGyroTimestamp = event.timestamp
 
-        // values[2] is local Z-axis rotation rate in rad/s
-        val zRate = event.values[2]
-        val deltaDeg = Math.toDegrees((zRate * dt).toDouble()).toFloat()
+        // Select axis rate based on user choice
+        val rate = when (gyroAxisState.value) {
+            "X" -> event.values[0]
+            "Y" -> event.values[1]
+            else -> event.values[2] // Z-axis (default)
+        }
+        
+        val deltaDeg = Math.toDegrees((rate * dt).toDouble()).toFloat()
 
         if (!isCalibrated) {
             isCalibrated = true
@@ -570,6 +712,42 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
 
         updateAngle(deltaDeg)
+    }
+
+    private fun processAccelerometer(event: SensorEvent) {
+        val ax = event.values[0]
+        val ay = event.values[1]
+        
+        val angleRad = if (accelAxisState.value == "Y-X") {
+            Math.atan2(ay.toDouble(), ax.toDouble())
+        } else {
+            Math.atan2(ax.toDouble(), ay.toDouble())
+        }
+        var angleDeg = Math.toDegrees(angleRad).toFloat()
+
+        if (!isCalibrated) {
+            accelCalibAngle = angleDeg
+            isCalibrated = true
+            cumulativeAngle = 0f
+            lastSentAngle = 0f
+            angleDisplayState.floatValue = 0f
+            return
+        }
+
+        var relativeAngle = angleDeg - accelCalibAngle
+        if (relativeAngle > 180f) relativeAngle -= 360f
+        if (relativeAngle < -180f) relativeAngle += 360f
+
+        val newAngle = relativeAngle
+        if (newAngle >= 900f) {
+            cumulativeAngle = 900f
+        } else if (newAngle <= -900f) {
+            cumulativeAngle = -900f
+        } else {
+            cumulativeAngle = newAngle
+        }
+
+        angleDisplayState.floatValue = cumulativeAngle
     }
 
     private fun updateAngle(deltaDeg: Float) {
